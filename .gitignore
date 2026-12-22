@@ -1,0 +1,22 @@
+# Local credentials
+.env
+.env.*
+*.pem
+*.key
+secrets/
+credentials*.json
+
+# Python environments, builds and test artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Run logs may include prompts or tool arguments
+reports/
+*.log

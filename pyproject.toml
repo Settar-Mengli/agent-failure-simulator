@@ -1,0 +1,20 @@
+[project]
+name = "agent-failure-simulator"
+version = "0.1.0"
+description = "Controlled failure scenarios for an appointment-scheduling agent using a fake calendar."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+agent-failure-simulator = "agent_failure_simulator.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.10.8,<0.11"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest>=9,<10"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/offline"]
