@@ -5,8 +5,9 @@ confirmation never arrives? Retrying blindly can book the same slot twice.
 This project will use a fake calendar to reproduce that failure and four others
 without touching real appointments.
 
-**Current status** — The Python CLI lists the five planned scenarios. The offline
-tests cover the CLI. Calendar simulation, model calls, and a UI are still planned.
+**Day 2 complete.** The Python CLI lists the five planned scenarios. The
+in-memory calendar supports booking and availability checks through Python.
+The agent, scenario runner, model calls, and UI are still planned.
 
 ## Try the CLI
 
@@ -21,6 +22,31 @@ uv run --offline --locked pytest
 
 The list should show five scenarios. The tests in `tests/offline/` need no API
 key or model access.
+
+## Use the in-memory calendar
+
+Run this example in a Python session started with `uv run --offline --locked python`.
+
+```python
+from datetime import UTC, datetime, timedelta
+from agent_failure_simulator.calendar import FakeCalendar
+
+calendar = FakeCalendar()
+start = datetime(2030, 1, 15, 10, tzinfo=UTC)
+hour = timedelta(hours=1)
+booking = calendar.book(start, start + hour)
+
+assert not calendar.is_available(start, start + hour)
+assert calendar.is_available(booking.end, booking.end + hour)
+```
+
+Each calendar starts empty. Both methods require timezone-aware datetimes
+and compare them in UTC. An end at or before the start raises `ValueError`.
+One appointment may start exactly when another ends.
+
+`is_available` checks a slot without reserving it. `book` returns an immutable
+appointment in UTC or raises `ValueError` on overlap without changing the
+calendar. `calendar.appointments` gives a snapshot in booking order.
 
 ## How a scenario will pass
 
@@ -48,7 +74,7 @@ listed check before committing and pushing. Skip days with no verified change.
 | Day | Change | How to verify |
 | --- | --- | --- |
 | 1 | Set up uv, pytest, the CLI catalog, and this scope document. | Run the commands above and check all five names. |
-| 2 | Add an in-memory calendar with booking and availability checks. | Book a slot, reject an overlap, and allow an adjacent slot. |
+| 2 | Add an in-memory calendar with booking and availability checks. | Run `uv run --offline --locked pytest tests/offline/test_calendar.py` to check overlap, adjacency, invalid ranges, and timezones. |
 | 3 | Run a deterministic agent through a successful booking. | Repeat from a fresh calendar and compare the booking and tool trace. Check that elapsed time is recorded. |
 | 4 | Simulate a timeout after saving. | Pass recovery with one event and fail a retry that duplicates it. |
 | 5 | Replay a duplicate request. | Pass a reused booking ID and fail a second booking. |
@@ -62,6 +88,7 @@ A UI can follow once the CLI produces stable reports.
 
 ## Credentials and run data
 
-Keep paid runs outside the default pytest suite. Use environment variables for
-future provider credentials. Never commit secrets, real appointment data, or
-raw model traces. Local `.env` files and the `reports/` directory are ignored.
+Use synthetic calendar data and keep paid runs outside the offline suite.
+No credentials are required today. Keep any future secrets in a local, ignored
+`.env` file. Only placeholders belong in `.env.example`. See [AGENTS.md](AGENTS.md)
+for the security checks required before committing and pushing.
