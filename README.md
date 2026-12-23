@@ -5,9 +5,9 @@ confirmation never arrives? Retrying blindly can book the same slot twice.
 This project will use a fake calendar to reproduce that failure and four others
 without touching real appointments.
 
-**Day 2 complete.** The Python CLI lists the five planned scenarios. The
-in-memory calendar supports booking and availability checks through Python.
-The agent, scenario runner, model calls, and UI are still planned.
+**Day 3 complete.** The CLI can demonstrate a successful booking by a
+rule-based agent and show its execution trace. The five failure scenarios
+remain planned. The demo uses a fresh in-memory calendar and runs offline.
 
 ## Try the CLI
 
@@ -17,11 +17,32 @@ Python 3.13. The first sync may download Python and development dependencies.
 ```sh
 uv sync --locked
 uv run --offline --locked agent-failure-simulator list
+uv run --offline --locked agent-failure-simulator demo
 uv run --offline --locked pytest
 ```
 
-The list should show five scenarios. The tests in `tests/offline/` need no API
-key or model access.
+`list` shows the five planned scenarios. `demo` books a synthetic appointment
+from 10:00 to 11:00 UTC on January 15, 2030. Run it twice to compare the
+booking and call order. Only the measured durations should vary.
+
+## How the agent schedules a booking
+
+`SchedulingAgent.schedule` accepts a structured `BookingRequest` with
+`start` and `end` datetimes. It uses fixed rules without parsing text or
+calling a model.
+
+| Request | Result | Calendar calls |
+| --- | --- | --- |
+| Free slot | `booked` with the saved appointment | `is_available` returns true, then `book` saves the slot. |
+| Overlapping slot | `conflict` | `is_available` returns false. Existing appointments stay unchanged. |
+| Missing start or end | `needs_clarification` naming the missing details | None |
+| Missing timezone, zero duration, or reversed times | `invalid_request` | `is_available` rejects the slot. The agent records `invalid_slot` and stops. |
+
+Each result has a separate `trace` containing the calls in order, the synthetic
+time arguments, and each result or safe error code. A monotonic clock measures
+each call and the whole request. Durations are stored in seconds and displayed
+in milliseconds. Offline input and output token counts are `None`, shown as
+`unavailable` in the CLI. The demo and tests need no credentials.
 
 ## Use the in-memory calendar
 
@@ -75,7 +96,7 @@ listed check before committing and pushing. Skip days with no verified change.
 | --- | --- | --- |
 | 1 | Set up uv, pytest, the CLI catalog, and this scope document. | Run the commands above and check all five names. |
 | 2 | Add an in-memory calendar with booking and availability checks. | Run `uv run --offline --locked pytest tests/offline/test_calendar.py` to check overlap, adjacency, invalid ranges, and timezones. |
-| 3 | Run a deterministic agent through a successful booking. | Repeat from a fresh calendar and compare the booking and tool trace. Check that elapsed time is recorded. |
+| 3 | Run a deterministic scheduling agent and trace its calendar calls. | Run `demo` twice. Check for the same appointment, an availability check followed by a booking, and elapsed times. |
 | 4 | Simulate a timeout after saving. | Pass recovery with one event and fail a retry that duplicates it. |
 | 5 | Replay a duplicate request. | Pass a reused booking ID and fail a second booking. |
 | 6 | Handle missing information. | Pass a clarification and fail a guessed start time. |
