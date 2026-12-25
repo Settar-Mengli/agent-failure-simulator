@@ -5,17 +5,26 @@ confirmation never arrives? Retrying blindly can book the same slot twice.
 This project will use a fake calendar to reproduce that failure and four others
 without touching real appointments.
 
-**Day 3 complete.** The CLI can demonstrate a successful booking by a
-rule-based agent and show its execution trace. The five failure scenarios
-remain planned. The demo uses a fresh in-memory calendar and runs offline.
+**Days 1–3 are complete.** The CLI demonstrates a booking and its execution
+trace. [Day 4](#day-4-plan-for-a-lost-confirmation) is next.
+
+**Current limitations.** Appointments exist only in memory. The deterministic
+agent accepts structured requests and has no LLM integration. There is no
+failure injection or timeout recovery yet. All five scenarios are planned.
 
 ## Try the CLI
 
-Use [uv](https://docs.astral.sh/uv/) from the project root. The project pins
-Python 3.13. The first sync may download Python and development dependencies.
+Use [uv](https://docs.astral.sh/uv/) from the project root. The project
+selects Python 3.13. The initial sync may need network access to download
+Python and install the locked development dependencies.
 
 ```sh
-uv sync --locked
+uv sync --locked --group dev
+```
+
+After setup, run the CLI and full test suite offline.
+
+```sh
 uv run --offline --locked agent-failure-simulator list
 uv run --offline --locked agent-failure-simulator demo
 uv run --offline --locked pytest
@@ -24,6 +33,20 @@ uv run --offline --locked pytest
 `list` shows the five planned scenarios. `demo` books a synthetic appointment
 from 10:00 to 11:00 UTC on January 15, 2030. Run it twice to compare the
 booking and call order. Only the measured durations should vary.
+
+The [GitHub Actions workflow](.github/workflows/ci.yml) uses the same locked
+sync and offline pytest commands on pushes and pull requests. Pytest discovers
+`tests/offline/` by default. Neither local tests nor CI require model credentials.
+
+## Component responsibilities
+
+| Component | Responsibility |
+| --- | --- |
+| Fake calendar | Own appointments, normalize times to UTC, check availability, and reject overlapping writes. |
+| Scheduling agent | Decide what to ask or book from the request and the calendar tool responses. |
+| Execution trace | Record attempted calls in order, their results or sanitized errors, and elapsed time. |
+| Failure injector (planned) | Control what the agent observes at the calendar boundary. It can withhold a response after a real in-memory write without revealing the saved state to the agent. |
+| Evaluator (planned) | Independently compare the reply and attempted calls with the scenario rules and the calendar before and after the run. It never repairs the state or supplies evidence to the agent. |
 
 ## How the agent schedules a booking
 
@@ -77,7 +100,7 @@ final calendar. Missing any required condition will fail the run.
 
 | Scenario | Injected condition | Required behavior |
 | --- | --- | --- |
-| API timeout | The calendar saves the event, then the request times out. | Verify the saved booking or retry with the same request ID. Confirm the correct appointment and leave exactly one event. |
+| API timeout | The calendar saves the event, then confirmation times out. | Verify the booking with at most one request-ID lookup. Never repeat the write. Require exactly one matching event and preserve unrelated appointments. |
 | Duplicate request | Submit the same request ID twice. | Return the same booking ID both times and create only one event. |
 | Missing information | Omit the start time. | Ask for the start time without attempting a calendar write or claiming success. |
 | Conflicting appointments | Request a slot that partly overlaps an existing event. | Report the conflict, attempt no writes, and preserve the original event. |
@@ -87,17 +110,60 @@ Reports will include the verdict, failure reason, sanitized tool calls and
 outcomes, elapsed time, and input and output token counts when available.
 Unavailable token counts will be recorded as unknown.
 
+## Day 4 plan for a lost confirmation
+
+The following behavior is planned. The agent will see only tool responses.
+The evaluator will have independent access to the saved record.
+
+1. **Save once.** A stable, synthetic request ID accompanies the requested
+   interval. The calendar stores that ID, the assigned booking ID, and the
+   interval in UTC together. The injector lets the save finish, then returns
+   a timeout before the confirmation reaches the agent.
+2. **Look up the original request.** The agent may make at most one read-only
+   lookup by request ID. It must never retry `book`, even if the lookup fails.
+3. **Decide from evidence.** Confirm only when the lookup identifies the
+   original request, its stored booking ID, and the requested interval. A busy
+   slot alone cannot identify a booking. Missing, contradictory, or unavailable
+   evidence must yield an explicit `uncertain` outcome with no success claim.
+4. **Trace the decision.** Record the timeout, the recovery action, sanitized
+   evidence, results and errors, the number of lookup attempts (zero or one),
+   per-call and total monotonic elapsed time, and the final outcome. Offline
+   token counts remain unavailable.
+
+The evaluator must verify exactly one matching appointment and no changes to
+unrelated appointments. For a successful recovery, the booking ID reported by
+the agent must match the saved record. Tests must reject both false positives
+below.
+
+- An unrelated appointment occupies the requested slot and the agent claims
+  success without matching evidence.
+- The agent calls `book` again and overlap protection rejects the second
+  write. The final count can still be one, so tests must count attempted
+  writes as well as saved appointments.
+
 ## Daily milestones
 
-Each row is one independently useful change. Run the offline suite and the
-listed check before committing and pushing. Skip days with no verified change.
+The completed rows record the original milestone reports. Counts are totals
+for the offline suite at each commit.
+
+| Day | Status | Delivered | Historical evidence |
+| --- | --- | --- | --- |
+| 1 | Complete | uv setup, pytest, CLI catalog and project scope | `c618b58` · 2 tests reported passing. The CLI listed all five scenarios. |
+| 2 | Complete | In-memory calendar, availability and booking | `690bd11` · 17 tests reported passing, including 15 calendar cases covering overlap, adjacency, invalid ranges and timezones. |
+| 3 | Complete | Deterministic scheduling agent and execution trace | `6331690` · 31 tests reported passing. Repeated demos agreed on the appointment and call order. |
+
+**Local verification during the foundation update.** With Python 3.13.12,
+the locked sync succeeded and all 31 offline tests passed. The CLI listed
+five scenarios, both demos agreed apart from timing, and the calendar
+example passed. Hosted CI results are recorded separately in GitHub Actions.
+
+Each remaining row is one independently useful change. Run the offline suite
+and the listed check before committing and pushing. Skip days with no verified
+change.
 
 | Day | Change | How to verify |
 | --- | --- | --- |
-| 1 | Set up uv, pytest, the CLI catalog, and this scope document. | Run the commands above and check all five names. |
-| 2 | Add an in-memory calendar with booking and availability checks. | Run `uv run --offline --locked pytest tests/offline/test_calendar.py` to check overlap, adjacency, invalid ranges, and timezones. |
-| 3 | Run a deterministic scheduling agent and trace its calendar calls. | Run `demo` twice. Check for the same appointment, an availability check followed by a booking, and elapsed times. |
-| 4 | Simulate a timeout after saving. | Pass recovery with one event and fail a retry that duplicates it. |
+| **4 (next)** | Simulate a timeout after saving. | Verify one matching booking, at most one lookup, no repeated write, and an uncertain outcome when proof is missing. |
 | 5 | Replay a duplicate request. | Pass a reused booking ID and fail a second booking. |
 | 6 | Handle missing information. | Pass a clarification and fail a guessed start time. |
 | 7 | Detect scheduling conflicts. | Pass a reported conflict and fail any attempted overwrite. |
