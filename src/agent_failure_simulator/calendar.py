@@ -14,10 +14,12 @@ def _as_utc(value: datetime) -> datetime:
 
 @dataclass(frozen=True)
 class Appointment:
-    """A half-open time range [start, end), stored in UTC."""
+    """A UTC interval. The calendar assigns a booking ID when it saves it."""
 
     start: datetime
     end: datetime
+    request_id: str | None = None
+    booking_id: int | None = None
 
     def __post_init__(self) -> None:
         start = _as_utc(self.start)
@@ -49,10 +51,26 @@ class FakeCalendar:
         """Check a valid range without reserving it."""
         return not self._overlaps(Appointment(start, end))
 
-    def book(self, start: datetime, end: datetime) -> Appointment:
-        """Reserve a free range or raise ValueError if it overlaps a booking."""
-        slot = Appointment(start, end)
+    def lookup_by_request_id(self, request_id: str) -> Appointment | None:
+        """Return the stored record for this request, never a match by time."""
+        if not request_id:
+            return None
+        return next(
+            (item for item in self._appointments if item.request_id == request_id),
+            None,
+        )
+
+    def book(
+        self, start: datetime, end: datetime, *, request_id: str | None = None
+    ) -> Appointment:
+        """Reserve a free range. Booking IDs are local to this calendar."""
+        slot = Appointment(start, end, request_id, len(self._appointments) + 1)
         if self._overlaps(slot):
             raise ValueError("Appointment overlaps an existing booking")
+        if request_id is not None:
+            if not isinstance(request_id, str) or not request_id.strip():
+                raise ValueError("Invalid request ID")
+            if any(item.request_id == request_id for item in self._appointments):
+                raise ValueError("Request ID already assigned")
         self._appointments.append(slot)
         return slot

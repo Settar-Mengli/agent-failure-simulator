@@ -15,18 +15,25 @@ def test_success_trace_matches_the_calendar_calls_and_saved_booking():
     calendar = FakeCalendar()
     tools = Mock(spec=FakeCalendar, wraps=calendar)
     start = START.astimezone(timezone(timedelta(hours=2)))
-    result = SchedulingAgent(tools).schedule(BookingRequest(start, END))
+    request = BookingRequest(start, END)
+    result = SchedulingAgent(tools).schedule(request)
 
     assert result.status == "booked"
-    assert result.appointment == Appointment(START, END)
+    assert result.appointment == Appointment(START, END, request.request_id, 1)
     assert calendar.appointments == (result.appointment,)
-    assert tools.method_calls == [call.is_available(start, END), call.book(start, END)]
+    assert tools.method_calls == [
+        call.is_available(start, END),
+        call.book(start, END, request_id=request.request_id),
+    ]
 
     trace = result.trace
+    assert trace.outcome == "booked"
+    assert trace.recovery_count == trace.booking_retry_count == 0
     check, booking = trace.calls
     assert check.name == "is_available"
     assert check.result is True
     assert booking.name == "book"
+    assert booking.request_id == request.request_id
     assert booking.result == result.appointment
     for entry in trace.calls:
         assert (entry.start, entry.end) == (start.isoformat(), END.isoformat())
@@ -45,6 +52,8 @@ def test_partial_overlap_stops_after_check_and_preserves_existing_booking():
     result = SchedulingAgent(tools).schedule(request)
 
     assert result.status == "conflict"
+    assert result.trace.outcome == "conflict"
+    assert result.trace.recovery_count == result.trace.booking_retry_count == 0
     assert "overlap" in result.message
     assert result.appointment is None
     assert calendar.appointments == (existing,)
@@ -106,6 +115,14 @@ def test_unstructured_input_is_neither_parsed_nor_echoed():
     assert result.status == "invalid_request"
     assert result.trace.calls == ()
     assert "synthetic text" not in repr(result)
+
+
+def test_blank_request_identity_is_rejected_before_booking():
+    calendar = FakeCalendar()
+    result = SchedulingAgent(calendar).schedule(BookingRequest(START, END, "  "))
+    assert result.status == "invalid_request"
+    assert result.trace.calls == ()
+    assert calendar.appointments == ()
 
 
 def test_each_run_gets_a_fresh_trace_while_calendar_state_persists():
